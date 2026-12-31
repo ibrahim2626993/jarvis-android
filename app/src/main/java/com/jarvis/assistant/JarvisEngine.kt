@@ -775,7 +775,7 @@ object JarvisEngine {
                     if (role == lastRole) continue
                     contents.put(
                         JSONObject().put("role", role)
-                            .put(JSONObject().put("text", msg.text)))
+                            .put("parts", JSONArray().put(JSONObject().put("text", msg.text)))
                     )
                     lastRole = role
                 }
