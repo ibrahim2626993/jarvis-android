@@ -131,41 +131,36 @@ object JarvisV4UI {
     }
 
     fun showControlCenter(act: Activity, onMessage: (String) -> Unit) {
+        RemoteToolBridge.wire()
         val (dc, fc) = JarvisBrainDB.stats(act)
         val lockTxt = if (JarvisApproval.isEnabled(act)) "AÇIK" else "KAPALI"
         val a11yTxt = if (JarvisAccessibilityService.isConnected()) "AÇIK" else "KAPALI"
         val roleTxt = JarvisMesh.getRole(act).label
+        val pairCnt = PairedDeviceStore.list(act).size
         val items = arrayOf(
-            "Yerel AI / Web Arama / GGUF Model Yöneticisi",
+            "Yerel AI / GGUF Model Yöneticisi (%100 Çevrimdışı)",
+            "Cihaz Bağla & BT Kumanda ($pairCnt cihaz | ${BtHidController.statusText})",
             "Çoklu Cihaz (Master-Lock) [$roleTxt]",
             "Kişisel Beyin ($dc belge, $fc bilgi) / .jarvispack",
             "Otomasyon Kuralları (${JarvisAuto.listRules(act).size} kural)",
-            "Güvenlik Kilidi & Erişim (Onay: $lockTxt | Ekran: $a11yTxt)",
-            "Acil Durum: Tüm Cihazları Kilitle"
+            "Güvenlik Kilidi & Erişim (Onay: $lockTxt | Ekran: $a11yTxt)"
         )
         AlertDialog.Builder(act)
-            .setTitle("J.A.R.V.I.S. V4 Kontrol Merkezi")
+            .setTitle("J.A.R.V.I.S. V4.2 Kontrol Merkezi")
             .setItems(items) { _, w ->
                 when (w) {
                     0 -> showLlmDialog(act, onMessage)
-                    1 -> showMeshDialog(act, onMessage)
-                    2 -> showBrainDialog(act, onMessage)
-                    3 -> showAutoDialog(act, onMessage)
-                    4 -> showAccessDialog(act, onMessage)
-                    5 -> JarvisApproval.request(
-                        ctx = act,
-                        title = "Tüm Cihazları Kilitle",
-                        detail = "Bu telefon ve eşleşmiş tüm cihazlar kilitlenecek.",
-                        forceConfirm = true,
-                        onApprove = { Thread { safeNotify(onMessage, JarvisEmergency.lockAllDevices(act)) }.start() }
-                    ).also { waiting ->
-                        if (waiting) JarvisApproval.getPending()?.let { safeNotify(onMessage, JarvisApproval.promptText(it)) }
-                    }
+                    1 -> PairingUi.show(act, onMessage)
+                    2 -> showMeshDialog(act, onMessage)
+                    3 -> showBrainDialog(act, onMessage)
+                    4 -> showAutoDialog(act, onMessage)
+                    5 -> showAccessDialog(act, onMessage)
                 }
             }
             .setNegativeButton("Kapat", null)
             .show()
     }
+
 
     fun showLlmDialog(act: Activity, onMessage: (String) -> Unit) {
         val box = LinearLayout(act).apply {
@@ -173,23 +168,12 @@ object JarvisV4UI {
             setPadding(dp(act, 16), dp(act, 10), dp(act, 16), dp(act, 10))
         }
         box.addView(infoText(act, JarvisLocalLLM.statusSummary(act)))
-        val autoWebCb = CheckBox(act).apply {
-            text = "Sorularda otomatik ücretsiz web araması"
-            isChecked = JarvisLocalLLM.isAutoWebEnabled(act)
-        }
         val localUrl = EditText(act).apply {
             hint = "http://127.0.0.1:8080 (llama-server)"
             setText(JarvisLocalLLM.getLocalServerUrl(act))
         }
-        val searxUrl = EditText(act).apply {
-            hint = "İsteğe bağlı SearXNG adresi (örn. http://192.168.1.50:8081)"
-            setText(JarvisWebSearch.getSearxUrl(act))
-        }
-        box.addView(autoWebCb)
         box.addView(infoText(act, "Telefon içi OpenAI uyumlu sunucu:"))
         box.addView(localUrl)
-        box.addView(infoText(act, "SearXNG (boşsa DuckDuckGo + Wikipedia):"))
-        box.addView(searxUrl)
 
         box.addView(makeBtn(act, "Önerilen / Hazır GGUF Model İndir") { showPresetDownload(act, onMessage) })
         box.addView(makeBtn(act, "Özel URL'den .gguf İndir") { showCustomUrlDownload(act, onMessage) })
@@ -197,12 +181,10 @@ object JarvisV4UI {
         box.addView(makeBtn(act, "İndirilen Modelleri Yönet (${JarvisLocalLLM.listDownloaded(act).size})") { showDownloadedModels(act, onMessage) })
 
         AlertDialog.Builder(act)
-            .setTitle("V4 AI & Model Yöneticisi")
+            .setTitle("V4.2 Çevrimdışı AI & Model")
             .setView(ScrollView(act).apply { addView(box) })
             .setPositiveButton("Kaydet") { _, _ ->
-                JarvisLocalLLM.setAutoWebEnabled(act, autoWebCb.isChecked)
                 JarvisLocalLLM.setLocalServerUrl(act, localUrl.text.toString())
-                JarvisWebSearch.setSearxUrl(act, searxUrl.text.toString())
                 Toast.makeText(act, "V4 AI ayarları kaydedildi.", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Kapat", null)
@@ -506,8 +488,6 @@ object JarvisV4UI {
         box.addView(infoText(act, "Ekran Ajanı (Accessibility): ${if (JarvisAccessibilityService.isConnected()) "AÇIK" else "KAPALI"}"))
         box.addView(makeBtn(act, "Erişilebilirlik Ayarlarını Aç") { JarvisAccessibilityService.openSettings(act) })
         box.addView(infoText(act, "Shizuku: ${JarvisShizuku.status(act)}"))
-        box.addView(makeBtn(act, "Yerel Kayıp Cihaz Alarmını Çaldır") { safeNotify(onMessage, JarvisEmergency.startLocalSiren(act)) })
-        box.addView(makeBtn(act, "Alarmı Durdur") { safeNotify(onMessage, JarvisEmergency.stopLocalSiren(act)) })
         AlertDialog.Builder(act)
             .setTitle("Güvenlik & Tam Erişim")
             .setView(ScrollView(act).apply { addView(box) })

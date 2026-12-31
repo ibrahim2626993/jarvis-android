@@ -373,7 +373,6 @@ object JarvisAuto {
                 ui.post { onSpeakHook?.invoke(brief) }
                 notifyUser(ctx, "Sabah Brifingi", brief.take(200))
             }
-            "lock_all" -> Thread { JarvisEmergency.lockAllDevices(ctx) }.start()
             "torch_on", "torch_off" -> JarvisAgentServer.onActionHook?.invoke(action, "")
             "shizuku" -> if (arg.isNotBlank()) Thread {
                 notifyUser(ctx, "Shizuku Otomasyon", JarvisShizuku.runShell(ctx, arg).take(160))
@@ -430,90 +429,7 @@ class JarvisAutoReceiver : BroadcastReceiver() {
     }
 }
 
-object JarvisEmergency {
-    private val ui = Handler(Looper.getMainLooper())
-    private val lock = Any()
-    private var siren: MediaPlayer? = null
-    private var prevVol: Int? = null
-    private var stopTask: Runnable? = null
 
-    fun lockAllDevices(ctx: Context): String {
-        val local = JarvisAccessibilityService.instance?.lockScreen()
-            ?: "Bu cihazda ekran kilidi için Erişilebilirlik izni kapalı."
-        val remote = JarvisMesh.broadcastAll(ctx, "lock")
-        JarvisHudAudio.play("alert", JarvisStore.getBool(ctx, "sfx_enabled", true))
-        return "Bu cihaz: $local\nDiğer cihazlar:\n$remote"
-    }
-
-    fun ringDevice(ctx: Context, targetQuery: String): String {
-        val q = JarvisLocalAI.trNorm(targetQuery)
-        if (q.isBlank() || q.contains("bu cihaz") || q.contains("telefonum")) {
-            return startLocalSiren(ctx)
-        }
-        val dev = JarvisMesh.resolveTarget(ctx, targetQuery)
-            ?: return "Eşleşmiş \"$targetQuery\" cihazı bulunamadı."
-        val (_, msg) = JarvisMesh.sendCommand(ctx, dev, "ring")
-        return "${dev.name}: $msg"
-    }
-
-    fun startLocalSiren(ctx: Context): String {
-        stopLocalSiren(ctx)
-        return try {
-            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val cur = am.getStreamVolume(AudioManager.STREAM_ALARM)
-            val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            synchronized(lock) { prevVol = cur }
-            try { am.setStreamVolume(AudioManager.STREAM_ALARM, max, 0) } catch (_: Exception) { }
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            val mp = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                setDataSource(ctx, uri)
-                isLooping = true
-                prepare()
-                start()
-            }
-            synchronized(lock) {
-                siren = mp
-                val task = Runnable { stopLocalSiren(ctx) }
-                stopTask = task
-                ui.postDelayed(task, 45_000L)
-            }
-            JarvisAuto.notifyUser(ctx, "ACİL DURUM ALARMI", "Kayıp cihaz alarmı çalıyor (45 sn).")
-            "Acil durum alarmı yüksek sesle çalıyor."
-        } catch (_: Exception) {
-            "Alarm başlatılamadı."
-        }
-    }
-
-    fun stopLocalSiren(ctx: Context): String {
-        JarvisAgentServer.stopAlarm()
-        val mp: MediaPlayer?
-        val pv: Int?
-        synchronized(lock) {
-            stopTask?.let { ui.removeCallbacks(it) }
-            stopTask = null
-            mp = siren
-            siren = null
-            pv = prevVol
-            prevVol = null
-        }
-        try { mp?.stop() } catch (_: Exception) { }
-        try { mp?.release() } catch (_: Exception) { }
-        if (pv != null) {
-            try {
-                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                am.setStreamVolume(AudioManager.STREAM_ALARM, pv, 0)
-            } catch (_: Exception) { }
-        }
-        return "Alarm durduruldu."
-    }
-}
 
 object JarvisShizuku {
     private const val PKG = "moe.shizuku.privileged.api"

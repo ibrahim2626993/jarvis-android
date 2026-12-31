@@ -42,6 +42,8 @@ object JarvisV4Router {
     fun handleCommand(ctx: Context, raw: String, cb: EngineCallback) {
         val cleaned = raw.trim()
         if (cleaned.isEmpty()) return
+        RemoteToolBridge.wire()
+        JarvisActionExecutor.ensureWired()
         val n = JarvisLocalAI.trNorm(cleaned)
 
         // 1) Bekleyen sesli onay (onayliyorum / iptal)
@@ -58,30 +60,7 @@ object JarvisV4Router {
             return
         }
 
-        // 3) Acil durum ve kayip cihaz
-        if (n.contains("alarmi durdur") || n.contains("alarmi sustur") || n.contains("sireni kapat") || n.contains("calmayi durdur")) {
-            postReply(cb, JarvisEmergency.stopLocalSiren(ctx))
-            return
-        }
-        if (n.contains("acil durum") || n.contains("acil kilitle")) {
-            Thread { postReply(cb, JarvisEmergency.lockAllDevices(ctx)) }.start()
-            return
-        }
-        if (n.contains("caldir") || n.contains("kayip cihaz")) {
-            val target = cleaned.replace(Regex("(kayıp|kayip|cihazı|cihazi|çaldır|caldir|bul)", RegexOption.IGNORE_CASE), "").trim()
-            Thread { postReply(cb, JarvisEmergency.ringDevice(ctx, target)) }.start()
-            return
-        }
-        if (n.contains("tum cihazlari kilitle") || n.contains("hepsini kilitle")) {
-            askApproval(ctx, "Tüm Cihazları Kilitle", "Bu cihaz ve eşleşmiş tüm cihazlar kilitlenecek.", cb) {
-                JarvisEmergency.lockAllDevices(ctx)
-            }
-            return
-        }
-        if (n.contains("tum cihazlari sessiz")) {
-            Thread { postReply(cb, JarvisMesh.broadcastAll(ctx, "mute")) }.start()
-            return
-        }
+
 
         // 4) Coklu cihaz (Master-Lock Mesh) ve elle dosya/pano aktarimi
         if (n.contains("cihazlari tara") || n.contains("cihazlari bul") || n.contains("cihaz ara") || n.contains("ag tarama")) {
@@ -153,16 +132,7 @@ object JarvisV4Router {
         // 7) Ekran Ajani (AccessibilityService)
         if (handleScreenAgent(ctx, cleaned, n, cb)) return
 
-        // 8) Web arastirmasi (Gemini'siz)
-        if (n.startsWith("internette ara") || n.startsWith("webde ara") || n.startsWith("web de ara") ||
-            n.startsWith("googleda ara") || n.startsWith("google da ara") || n.startsWith("arastir")
-        ) {
-            Thread {
-                val rep = JarvisLocalLLM.answerSmart(ctx, cleaned, forceWeb = true)
-                postReply(cb, "[${rep.backend}]\n${rep.text}")
-            }.start()
-            return
-        }
+
 
         // 9) Kisisel Beyin (SQLite RAG + .jarvispack + soru uretici)
         if (n.contains("beyin durum") || n.contains("llm durum") || n.contains("model durum")) {

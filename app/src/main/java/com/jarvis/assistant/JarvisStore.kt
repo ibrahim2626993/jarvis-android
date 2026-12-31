@@ -23,7 +23,8 @@ object JarvisStore {
     private val jarvisPhoneticVariants = setOf(
         "jarvis", "jarvıs", "carvis", "carvıs", "yarvis", "yarvıs",
         "cervis", "cervıs", "jarviş", "çarvis", "çarvıs", "jarwis",
-        "jarvez", "jarves", "darvis", "javis", "jervis", "harvis", "garvis", "tarvis"
+        "jarvez", "jarves", "darvis", "javis", "jervis", "harvis", "garvis", "tarvis",
+        "sarvis", "şarvis", "canvis", "jarfiz", "jarviz", "carviz", "yarviz", "jerviz", "cerviz", "jarvi", "yarvi"
     )
 
     private val shortGreetingPrefixes = setOf("hey", "hi", "selam", "uyan", "alo", "eh", "ey", "merhaba")
@@ -99,7 +100,7 @@ object JarvisStore {
             if (wTokens.isEmpty() || wTokens.size > tokens.size) continue
 
             // Cümlenin herhangi bir yerindeki 1..4 kelimelik pencereyi tara (ilk 5 token içinde)
-            val maxStart = minOf(tokens.size - wTokens.size, 4)
+            val maxStart = minOf(tokens.size - wTokens.size, 10)
             for (start in 0..maxStart) {
                 val slice = tokens.subList(start, start + wTokens.size)
                 if (phraseMatches(slice, wTokens)) {
@@ -112,13 +113,13 @@ object JarvisStore {
 
         // Eğer listede "jarvis" veya "hey jarvis" varsa, "hey servis" / "uyan servis" gibi varyantları da yakala
         if (wakeWords.any { it.contains("jarvis") }) {
-            for (i in 0 until minOf(tokens.size, 4)) {
+            for (i in 0 until minOf(tokens.size, 10)) {
                 val t = tokens[i]
                 if (t in jarvisPhoneticVariants) {
                     val after = stripLeadingFillers(tokens.subList(i + 1, tokens.size).joinToString(" "))
                     return WakeMatch("jarvis", after)
                 }
-                if (i + 1 < tokens.size && t in shortGreetingPrefixes && tokens[i + 1] in setOf("servis", "cavit", "cervis", "carvis", "yarvis")) {
+                if (i + 1 < tokens.size && t in shortGreetingPrefixes && tokens[i + 1] in setOf("servis", "servisi", "cavit", "cervis", "carvis", "yarvis", "çarvis", "sarvis", "dervis", "tervis", "jerviz")) {
                     val after = stripLeadingFillers(tokens.subList(i + 2, tokens.size).joinToString(" "))
                     return WakeMatch("hey jarvis", after)
                 }

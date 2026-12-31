@@ -100,12 +100,9 @@ object JarvisV3Router {
 
     fun buildBriefingV3(ctx: Context, done: (String) -> Unit) {
         val base = try { JarvisEngine.buildBriefing(ctx) } catch (_: Exception) { "Sistemler çevrimiçi." }
-        Thread {
-            val weather = JarvisWeather.fetchSummary(ctx, shortMode = true)
-            val memCount = JarvisLocalAI.getMemories(ctx).size
-            val extra = if (memCount > 0) " Yerel hafızamda $memCount özel bilgi kayıtlı." else ""
-            ui.post { done("$base $weather$extra") }
-        }.start()
+        val memCount = JarvisLocalAI.getMemories(ctx).size
+        val extra = if (memCount > 0) " Yerel hafızamda $memCount özel bilgi kayıtlı." else ""
+        ui.post { done("$base$extra") }
     }
 
     fun handleCommand(ctx: Context, raw: String, cb: EngineCallback) {
@@ -142,21 +139,7 @@ object JarvisV3Router {
             postReply(cb, "$mins dakikalık canlı Pomodoro sayacı başlatıldı."); return
         }
 
-        // 3) Hava durumu (Open-Meteo)
-        Regex("hava\\s+(?:şehri|sehri)\\s+(.+)", RegexOption.IGNORE_CASE).find(cleaned)?.let { m ->
-            val city = m.groupValues[1].trim()
-            if (city.isNotEmpty()) {
-                JarvisWeather.setCity(ctx, city)
-                postReply(cb, "Varsayılan hava durumu şehri $city olarak kaydedildi."); return
-            }
-        }
-        if (n.contains("hava durumu") || n.contains("hava nasil") || n.contains("semsiye") || n.contains("yagmur yagacak")) {
-            val stop = setOf("bugun", "yarin", "su", "an", "suan", "acaba", "bana", "disarida", "disarda", "icin")
-            val cityCandidate = Regex("^([a-z\\s]{2,24})\\s+(?:icin\\s+)?hava").find(n)?.groupValues?.get(1)
-                ?.trim()?.split(" ")?.filter { it !in stop }?.joinToString(" ").orEmpty()
-            Thread { postReply(cb, JarvisWeather.fetchSummary(ctx, cityCandidate.ifBlank { null })) }.start()
-            return
-        }
+
 
         // 4) Bildirimlere doğrudan yanıt
         if (n.contains("yanitlanabilir bildirim") || n.contains("kim yazdi")) {
@@ -182,34 +165,6 @@ object JarvisV3Router {
             }
 
         // 5) Pardus / PC Wi-Fi köprüsü
-        if (Regex("\\b(pc|bilgisayar|pardus)\\b").containsMatchIn(n)) {
-            when {
-                n.contains("pano") -> {
-                    val clip = readClipboard(ctx)
-                    if (clip.isBlank()) postReply(cb, "Telefon panosu boş.")
-                    else Thread { postReply(cb, JarvisBridge.sendPcCommand(ctx, "clipboard", clip)) }.start()
-                }
-                Regex("ses.*(ac|artir|yukselt)").containsMatchIn(n) -> Thread { postReply(cb, JarvisBridge.sendPcCommand(ctx, "vol_up")) }.start()
-                Regex("ses.*(kis|azalt|dusur)").containsMatchIn(n) -> Thread { postReply(cb, JarvisBridge.sendPcCommand(ctx, "vol_down")) }.start()
-                n.contains("sessiz") -> Thread { postReply(cb, JarvisBridge.sendPcCommand(ctx, "mute")) }.start()
-                n.contains("sonraki") || n.contains("sarki gec") -> Thread { postReply(cb, JarvisBridge.sendPcCommand(ctx, "next")) }.start()
-                n.contains("onceki") -> Thread { postReply(cb, JarvisBridge.sendPcCommand(ctx, "prev")) }.start()
-                n.contains("oynat") || n.contains("duraklat") || n.contains("durdur") -> Thread { postReply(cb, JarvisBridge.sendPcCommand(ctx, "play_pause")) }.start()
-                n.contains("kilit") -> Thread { postReply(cb, JarvisBridge.sendPcCommand(ctx, "lock")) }.start()
-                n.contains("durum") || n.contains("acik mi") || n.contains("bagli mi") -> Thread { postReply(cb, JarvisBridge.sendPcCommand(ctx, "status")) }.start()
-                else -> {
-                    val payload = Regex("(?:gönder|gonder|yolla|aç|ac|bildir)[:\\s]+(.+)$", RegexOption.IGNORE_CASE)
-                        .find(cleaned)?.groupValues?.get(1)?.trim()
-                    if (!payload.isNullOrBlank()) {
-                        val act = if (payload.startsWith("http://") || payload.startsWith("https://")) "open_url" else "notify"
-                        Thread { postReply(cb, JarvisBridge.sendPcCommand(ctx, act, payload)) }.start()
-                    } else {
-                        Thread { postReply(cb, JarvisBridge.sendPcCommand(ctx, "status")) }.start()
-                    }
-                }
-            }
-            return
-        }
 
         // 6) Pano (Clipboard)
         if (n.contains("panoyu oku") || n.contains("panoda ne var")) {

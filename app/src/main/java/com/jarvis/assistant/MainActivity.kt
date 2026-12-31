@@ -156,6 +156,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         renderChatHistory()
                     }
                     event == "OPEN_CAMERA" -> openScanChooser()
+            event == "OPEN_PAIR_UI" -> PairingUi.show(this@MainActivity) { msg -> android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_LONG).show() }
                     event.startsWith("POMODORO:") -> startPomodoro(event.removePrefix("POMODORO:").toIntOrNull() ?: 25)
                     event == "POMODORO_STOP" -> stopPomodoro()
                     event == "BARGE_IN" -> {
@@ -172,6 +173,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        RemoteToolBridge.wire()
+        JarvisActionExecutor.ensureWired()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         activeThemeIdx = JarvisStore.getInt(this, "theme_index", 0).coerceIn(0, themes.lastIndex)
         toneGen = try { ToneGenerator(AudioManager.STREAM_MUSIC, 45) } catch (_: Exception) { null }
@@ -193,6 +196,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         JarvisAgentServer.onSpeakHook = { msg -> uiHandler.post { addJarvisReply(msg, true) } }
         if (JarvisMesh.isLockedAgent(this)) JarvisAgentServer.start(this)
         JarvisEmbeddedEngine.startAsync(this) { msg ->
+            if (JarvisEmbeddedEngine.isHealthy()) JarvisLocalLLM.warmUpAsync(this)
             uiHandler.post { addJarvisReply(msg, false) }
         }
         uiHandler.postDelayed({
@@ -921,11 +925,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, personas.map { it.label })
             setSelection(personas.indexOf(JarvisLocalAI.getPersona(this@MainActivity)).coerceAtLeast(0))
         }
-        val cityInput = EditText(this).apply { hint = "Ör. İstanbul"; setText(JarvisWeather.getCity(this@MainActivity)) }
-        val pcUrlInput = EditText(this).apply { hint = "http://192.168.1.50:8765"; setText(JarvisBridge.getPcUrl(this@MainActivity)) }
-        val pcTokInput = EditText(this).apply { hint = "jarvis123"; setText(JarvisBridge.getPcToken(this@MainActivity)) }
-        val ollamaUrlInput = EditText(this).apply { hint = "http://192.168.1.50:11434 (İsteğe Bağlı)"; setText(JarvisBridge.getOllamaUrl(this@MainActivity)) }
-        val ollamaModelInput = EditText(this).apply { hint = "qwen2.5:3b"; setText(JarvisBridge.getOllamaModel(this@MainActivity)) }
 
         val themeSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, themes.map { it.name })
@@ -960,16 +959,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         })
         box.addView(label("Kişilik Modu:"))
         box.addView(personaSpinner)
-        box.addView(label("Hava Durumu Şehri (Ücretsiz Open-Meteo):"))
-        box.addView(cityInput)
-        box.addView(label("Pardus PC Köprü Adresi:"))
-        box.addView(pcUrlInput)
         box.addView(label("Pardus PC Anahtarı (Token):"))
-        box.addView(pcTokInput)
-        box.addView(label("Yerel Ollama Adresi (İsteğe Bağlı):"))
-        box.addView(ollamaUrlInput)
-        box.addView(label("Ollama Modeli:"))
-        box.addView(ollamaModelInput)
         box.addView(label("HUD Teması:"))
         box.addView(themeSpinner)
         box.addView(label("Türkçe TTS Sesi:"))
@@ -1024,7 +1014,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         box.addView(actionBtn("GitHub'dan Güncelleme Kontrol Et") { checkForUpdate() })
 
         AlertDialog.Builder(this)
-            .setTitle("J.A.R.V.I.S. V4 Ayarları")
+            .setTitle("J.A.R.V.I.S. V4.2 Ayarları")
             .setView(scroll)
             .setPositiveButton("Kaydet") { _, _ ->
                 JarvisStore.setWakeWordsRaw(this, wakeInput.text.toString())
@@ -1032,11 +1022,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 JarvisStore.setString(this, "gemini_key", keyInput.text.toString().trim())
                 JarvisStore.setString(this, "gemini_model", modelInput.text.toString().trim().ifBlank { "gemini-2.5-flash" })
                 JarvisLocalAI.setPersona(this, personas[personaSpinner.selectedItemPosition])
-                JarvisWeather.setCity(this, cityInput.text.toString())
-                JarvisBridge.setPcUrl(this, pcUrlInput.text.toString())
-                JarvisBridge.setPcToken(this, pcTokInput.text.toString())
-                JarvisBridge.setOllamaUrl(this, ollamaUrlInput.text.toString())
-                JarvisBridge.setOllamaModel(this, ollamaModelInput.text.toString())
                 JarvisStore.setBool(this, "tts_enabled", ttsCheck.isChecked)
                 JarvisStore.setBool(this, "sfx_enabled", sfxCheck.isChecked)
                 JarvisStore.setBool(this, "hands_free", handsFreeCheck.isChecked)
@@ -1193,8 +1178,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     1 -> {
                         JarvisStore.appendChat(this, "user", "Paylaşılan metni çevir")
                         renderChatHistory(); setState(JarvisState.THINKING)
-                        JarvisV3Router.handleAiText(this, "Şu metni Türkçe ise İngilizceye, başka dildeyse Türkçeye çevir:\n$shared",
-                            "Çevrimdışı modda çeviri için isteğe bağlı Ollama veya Gemini bağlantısı gerekiyor.", engineCallback)
+                        JarvisV3Router.handleAiText(this, "Şu metni Türkçe ise İngilizceye, başka dildeyse Türkçeye çevir:\n$shared", shared, engineCallback)
                     }
                     2 -> { JarvisStore.addNote(this, shared); addJarvisReply("Paylaşılan metin notlara kaydedildi.", true) }
                     3 -> submitCommand(shared)
