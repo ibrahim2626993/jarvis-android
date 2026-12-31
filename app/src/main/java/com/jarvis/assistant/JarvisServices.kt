@@ -280,6 +280,8 @@ class JarvisOverlayService : Service() {
     override fun onDestroy() {
         isRunning = false
         bubbleView?.let { try { wm?.removeView(it) } catch (_: Exception) { } }
+        JarvisAuto.unregisterRuntime(this)
+        JarvisAgentServer.stop()
         super.onDestroy()
     }
 }
@@ -406,6 +408,8 @@ class JarvisService : Service(), TextToSpeech.OnInitListener, SensorEventListene
 
         JarvisStore.setBool(this, "sentinel_enabled", true)
         JarvisWidgetProvider.refreshAll(this)
+        JarvisAuto.registerRuntime(this)
+        if (JarvisMesh.isLockedAgent(this)) JarvisAgentServer.start(this)
         scheduleListen(700)
         return START_STICKY
     }
@@ -625,7 +629,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener, SensorEventListene
         isBusy = true
         stopListenNow()
         JarvisStore.appendChat(this, "user", cmd)
-        JarvisV3Router.handleCommand(this, cmd, object : EngineCallback {
+        JarvisV4Router.handleCommand(this, cmd, object : EngineCallback {
             override fun onReply(reply: String, userText: String?, speak: Boolean) {
                 uiHandler.post {
                     JarvisStore.appendChat(this@JarvisService, "jarvis", reply)
