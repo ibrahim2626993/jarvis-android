@@ -342,9 +342,9 @@ object JarvisLocalLLM {
             .put("model", getActiveModel(ctx).ifBlank { "local" })
             .put("messages", buildMessages(ctx, userQuery, systemPrompt))
             .put("temperature", 0.7)
-            .put("max_tokens", 512)
+            .put("max_tokens", 384)
             .put("stream", false)
-        val raw = postJson("$base/v1/chat/completions", body, 2500, 90_000) ?: return null
+        val raw = postJson("$base/v1/chat/completions", body, 3000, 180_000) ?: return null
         return try {
             JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)
                 ?.optJSONObject("message")?.optString("content")?.trim()?.ifEmpty { null }
