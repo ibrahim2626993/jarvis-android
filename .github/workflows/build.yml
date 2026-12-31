@@ -33,20 +33,44 @@ jobs:
           "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
           gradle assembleDebug --no-daemon
 
-      - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk Jarvis.apk
+      - name: Sign & Package APK
+        env:
+          KEYSTORE_B64: ${{ secrets.JARVIS_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.JARVIS_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.JARVIS_KEY_PASS }}
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APK_IN="app/build/outputs/apk/debug/app-debug.apk"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ]; then
+            trap 'rm -f jarvis-release.jks' EXIT
+            echo "$KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > jarvis-release.jks
+            export KEY_ALIAS="${KEY_ALIAS:-jarvis}"
+            export KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}"
+            "$SDK_DIR/build-tools/34.0.0/apksigner" sign \
+              --ks jarvis-release.jks \
+              --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:KEYSTORE_PASS \
+              --key-pass env:KEY_PASS \
+              --out Jarvis.apk "$APK_IN"
+            "$SDK_DIR/build-tools/34.0.0/apksigner" verify Jarvis.apk
+            echo "Sabit keystore ile imzalandi."
+          else
+            cp "$APK_IN" Jarvis.apk
+            echo "Keystore secret yok; debug imzasi ile paketlendi."
+          fi
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-APK-v2
+          name: Jarvis-APK-v3
           path: Jarvis.apk
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: jarvis-latest
-          name: J.A.R.V.I.S. Android v2.0
-          body: "Çoklu uyandırma (Jarvis / Hey Jarvis + Türkçe benzetme), Nöbet Modu, sallama & el sallama, Protokoller, Kamera Tarama, Bildirim Okuyucu, Yüzen Baloncuk ve Çok Turlu Gemini AI."
+          name: J.A.R.V.I.S. Android v3.0
+          body: "Yerel küçük AI (JarvisLocalAI), isteğe bağlı Ollama/Gemini, canlı Open-Meteo hava durumu, HUD Widget, bildirimlere sesli yanıt, pano/paylaşım menüsü, canlı Pomodoro, HUD ses efektleri, kişilik modları ve Pardus Wi-Fi köprüsü."
           files: Jarvis.apk
           make_latest: true
