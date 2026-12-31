@@ -163,8 +163,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         try { tts?.stop() } catch (_: Exception) { }
                         JarvisLocalLLM.cancelActiveRequest()
                     }
-                    event == "OPEN_V4_PANEL" -> JarvisV4UI.showControlCenter(this) { msg -> uiHandler.post { addJarvisReply(msg, true) } }
-                    event.startsWith("OPEN_FILE_SEND:") -> JarvisV4UI.launchFileSend(this, event.removePrefix("OPEN_FILE_SEND:"))
+                    event == "OPEN_V4_PANEL" -> JarvisV4UI.showControlCenter(this@MainActivity) { msg -> uiHandler.post { addJarvisReply(msg, true) } }
+                    event.startsWith("OPEN_FILE_SEND:") -> JarvisV4UI.launchFileSend(this@MainActivity, event.removePrefix("OPEN_FILE_SEND:"))
                 }
             }
         }
@@ -932,8 +932,23 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         box.addView(keyInput)
         box.addView(label("Gemini Model:"))
         box.addView(modelInput)
-        box.addView(actionBtn("V4 Kontrol Merkezi (LLM / Cihazlar / Beyin / Otomasyon)") {
-            JarvisV4UI.showControlCenter(this) { msg -> uiHandler.post { addJarvisReply(msg, true) } }
+        box.addView(Button(this@MainActivity).apply {
+            text = "V4 Kontrol Merkezi (LLM / Cihazlar / Beyin / Otomasyon)"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = roundedBg(Color.parseColor("#103242"), Color.parseColor("#22E5FF"), 10)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(6)
+                bottomMargin = dp(6)
+            }
+            setOnClickListener {
+                JarvisV4UI.showControlCenter(this@MainActivity) { msg ->
+                    uiHandler.post { addJarvisReply(msg, true) }
+                }
+            }
         })
         box.addView(label("Kişilik Modu:"))
         box.addView(personaSpinner)
