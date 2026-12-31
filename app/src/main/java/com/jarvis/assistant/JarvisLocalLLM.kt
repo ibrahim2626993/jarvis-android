@@ -496,7 +496,7 @@ object JarvisLocalLLM {
         val start = json.indexOf('[', key + 9)
         if (start < 0) return null
         var depth = 0; var inStr = false; var esc = false
-        for (i in start until json.length()) {
+        for (i in start until json.length) {
             val c = json[i]
             if (inStr) {
                 if (esc) esc = false else if (c == '\\') esc = true else if (c == '"') inStr = false
