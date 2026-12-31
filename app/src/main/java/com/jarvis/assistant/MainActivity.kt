@@ -4,7 +4,10 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.os.CountDownTimer
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
@@ -68,7 +71,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     companion object {
         const val EXTRA_AUTO_LISTEN = "extra_auto_listen"
-        const val APP_VERSION_NAME = "2.0"
+        const val APP_VERSION_NAME = "3.0"
         const val GITHUB_RELEASES_API = "https://api.github.com/repos/ibrahim2626993/jarvis-android/releases/latest"
         private const val REQ_PERMS = 101
         private const val REQ_CAMERA = 201
@@ -113,6 +116,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var pendingAutoListen = false
     private var pendingSentinelStart = false
     private var userManuallyStoppedSpeech = false
+    private var pomodoroTimer: CountDownTimer? = null
+    private var pomodoroBanner: TextView? = null
 
     private val powerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -144,6 +149,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         renderChatHistory()
                     }
                     event == "OPEN_CAMERA" -> openScanChooser()
+                    event.startsWith("POMODORO:") -> startPomodoro(event.removePrefix("POMODORO:").toIntOrNull() ?: 25)
+                    event == "POMODORO_STOP" -> stopPomodoro()
                 }
             }
         }
@@ -165,6 +172,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         initSpeechRecognizer()
         handleIncomingIntent(intent)
         requestBasicPermissions()
+        JarvisHudAudio.play("startup", JarvisStore.getBool(this, "sfx_enabled", true))
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -176,6 +184,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         val act = intent.action
+        if (act == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            if (shared.isNotEmpty()) uiHandler.postDelayed({ showSharedTextDialog(shared) }, 300L)
+            return
+        }
+        if (intent.getBooleanExtra(JarvisWidgetProvider.EXTRA_OPEN_SCAN, false)) {
+            uiHandler.postDelayed({ openScanChooser() }, 350L)
+            return
+        }
         if (intent.getBooleanExtra(EXTRA_AUTO_LISTEN, false) ||
             act == Intent.ACTION_ASSIST || act == Intent.ACTION_VOICE_COMMAND
         ) {
@@ -192,6 +209,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onResume() {
         super.onResume()
         JarvisService.setAppForeground(true)
+        JarvisWidgetProvider.refreshAll(this)
         refreshSentinelButton()
         updateBatteryLabel()
         renderChatHistory()
@@ -210,6 +228,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onPause() {
         super.onPause()
         JarvisService.setAppForeground(false)
+        JarvisWidgetProvider.refreshAll(this)
         try { unregisterReceiver(powerReceiver) } catch (_: Exception) { }
     }
 
@@ -241,7 +260,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         titleText = TextView(this).apply {
-            text = "J.A.R.V.I.S. v2"
+            text = "J.A.R.V.I.S. v3"
             textSize = 18f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             letterSpacing = 0.14f
@@ -287,6 +306,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         topBar.addView(sentinelBtn)
         topBar.addView(settingsBtn)
         rootLayout.addView(topBar)
+        pomodoroBanner = TextView(this).apply {
+            visibility = View.GONE
+            setTextColor(Color.parseColor("#FFD740"))
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+            background = roundedBg(Color.parseColor("#241B05"), Color.parseColor("#FFD740"), 12)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+            setOnClickListener { stopPomodoro(); Toast.makeText(this@MainActivity, "Odak sayacı durduruldu.", Toast.LENGTH_SHORT).show() }
+        }
+        rootLayout.addView(pomodoroBanner)
 
         reactorView = ArcReactorView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.85f).apply {
@@ -328,7 +359,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val chips = listOf(
-            "Sabah brifingi", "Uyku protokolü", "Odak protokolü",
+            "Hava durumu", "25 dk pomodoro", "Panoyu oku", "Kim yazdı", "Yazı tura", "Zar at", "Sabah brifingi", "Uyku protokolü", "Odak protokolü",
             "07:30 alarm kur", "5 dakika sayaç kur", "Feneri aç",
             "Yeni mesajım var mı", "Notlarım", "Durum raporu", "📷 Tara"
         )
@@ -500,8 +531,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val today = SimpleDateFormat("yyyy-MM-dd", trLocale).format(Date())
         if (JarvisStore.getString(this, "last_briefing_day") != today) {
             JarvisStore.setString(this, "last_briefing_day", today)
-            val brief = JarvisEngine.buildBriefing(this)
-            addJarvisReply(brief, true)
+            JarvisV3Router.buildBriefingV3(this) { brief -> addJarvisReply(brief, true) }
         }
     }
 
@@ -513,7 +543,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onReadyForSpeech(p: Bundle?) {
                     setState(JarvisState.LISTENING)
                     if (JarvisStore.getBool(this@MainActivity, "sfx_enabled", true)) {
-                        try { toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 90) } catch (_: Exception) { }
+                        JarvisHudAudio.play("listen", JarvisStore.getBool(this@MainActivity, "sfx_enabled", true))
                     }
                 }
                 override fun onBeginningOfSpeech() {}
@@ -600,7 +630,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addJarvisReply("Efendim, sizi dinliyorum.", true)
             return
         }
-        JarvisEngine.handleCommand(this, effective, engineCallback)
+        JarvisV3Router.handleCommand(this, effective, engineCallback)
     }
 
     private fun addJarvisReply(reply: String, speak: Boolean) {
@@ -650,6 +680,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 )
                 setPadding(dp(12), dp(8), dp(12), dp(8))
                 maxWidth = (resources.displayMetrics.widthPixels * 0.78f).toInt()
+                setOnLongClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Mesaj")
+                        .setItems(arrayOf("Kopyala", "Notlara Kaydet", "Sesli Oku")) { _, w ->
+                            when (w) {
+                                0 -> {
+                                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("JARVIS", m.text))
+                                    Toast.makeText(this@MainActivity, "Kopyalandı.", Toast.LENGTH_SHORT).show()
+                                }
+                                1 -> { JarvisStore.addNote(this@MainActivity, m.text); Toast.makeText(this@MainActivity, "Notlara kaydedildi.", Toast.LENGTH_SHORT).show() }
+                                2 -> if (ttsReady) { setState(JarvisState.SPEAKING); tts?.speak(m.text, TextToSpeech.QUEUE_FLUSH, null, "rep_${System.currentTimeMillis()}") }
+                            }
+                        }.show()
+                    true
+                }
                 if (!isUser) {
                     setOnClickListener {
                         if (ttsReady) {
@@ -798,6 +844,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setSelection(voiceNames.indexOf(saved).coerceAtLeast(0))
         }
 
+        val personas = JarvisLocalAI.Persona.values()
+        val personaSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, personas.map { it.label })
+            setSelection(personas.indexOf(JarvisLocalAI.getPersona(this@MainActivity)).coerceAtLeast(0))
+        }
+        val cityInput = EditText(this).apply { hint = "Ör. İstanbul"; setText(JarvisWeather.getCity(this@MainActivity)) }
+        val pcUrlInput = EditText(this).apply { hint = "http://192.168.1.50:8765"; setText(JarvisBridge.getPcUrl(this@MainActivity)) }
+        val pcTokInput = EditText(this).apply { hint = "jarvis123"; setText(JarvisBridge.getPcToken(this@MainActivity)) }
+        val ollamaUrlInput = EditText(this).apply { hint = "http://192.168.1.50:11434 (İsteğe Bağlı)"; setText(JarvisBridge.getOllamaUrl(this@MainActivity)) }
+        val ollamaModelInput = EditText(this).apply { hint = "qwen2.5:3b"; setText(JarvisBridge.getOllamaModel(this@MainActivity)) }
+
         val themeSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, themes.map { it.name })
             setSelection(activeThemeIdx)
@@ -807,10 +864,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         box.addView(wakeInput)
         box.addView(label("Size Nasıl Hitap Etsin?:"))
         box.addView(nameInput)
-        box.addView(label("Gemini API Anahtarı (Ücretsiz - AI Studio):"))
+        box.addView(label("Gemini API Anahtarı (İsteğe Bağlı - Görsel/Bulut):"))
         box.addView(keyInput)
         box.addView(label("Gemini Model:"))
         box.addView(modelInput)
+        box.addView(label("Kişilik Modu:"))
+        box.addView(personaSpinner)
+        box.addView(label("Hava Durumu Şehri (Ücretsiz Open-Meteo):"))
+        box.addView(cityInput)
+        box.addView(label("Pardus PC Köprü Adresi:"))
+        box.addView(pcUrlInput)
+        box.addView(label("Pardus PC Anahtarı (Token):"))
+        box.addView(pcTokInput)
+        box.addView(label("Yerel Ollama Adresi (İsteğe Bağlı):"))
+        box.addView(ollamaUrlInput)
+        box.addView(label("Ollama Modeli:"))
+        box.addView(ollamaModelInput)
         box.addView(label("HUD Teması:"))
         box.addView(themeSpinner)
         box.addView(label("Türkçe TTS Sesi:"))
@@ -858,16 +927,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             renderChatHistory()
             Toast.makeText(this, "Temizlendi.", Toast.LENGTH_SHORT).show()
         })
+        box.addView(actionBtn("Yerel AI Hafızasını Temizle (${JarvisLocalAI.getMemories(this).size} kayıt)") {
+            JarvisLocalAI.clearMemories(this)
+            Toast.makeText(this, "Yerel AI hafızası temizlendi.", Toast.LENGTH_SHORT).show()
+        })
         box.addView(actionBtn("GitHub'dan Güncelleme Kontrol Et") { checkForUpdate() })
 
         AlertDialog.Builder(this)
-            .setTitle("J.A.R.V.I.S. V2 Ayarları")
+            .setTitle("J.A.R.V.I.S. V3 Ayarları")
             .setView(scroll)
             .setPositiveButton("Kaydet") { _, _ ->
                 JarvisStore.setWakeWordsRaw(this, wakeInput.text.toString())
                 JarvisStore.setUserName(this, nameInput.text.toString())
                 JarvisStore.setString(this, "gemini_key", keyInput.text.toString().trim())
                 JarvisStore.setString(this, "gemini_model", modelInput.text.toString().trim().ifBlank { "gemini-2.5-flash" })
+                JarvisLocalAI.setPersona(this, personas[personaSpinner.selectedItemPosition])
+                JarvisWeather.setCity(this, cityInput.text.toString())
+                JarvisBridge.setPcUrl(this, pcUrlInput.text.toString())
+                JarvisBridge.setPcToken(this, pcTokInput.text.toString())
+                JarvisBridge.setOllamaUrl(this, ollamaUrlInput.text.toString())
+                JarvisBridge.setOllamaModel(this, ollamaModelInput.text.toString())
                 JarvisStore.setBool(this, "tts_enabled", ttsCheck.isChecked)
                 JarvisStore.setBool(this, "sfx_enabled", sfxCheck.isChecked)
                 JarvisStore.setBool(this, "hands_free", handsFreeCheck.isChecked)
@@ -967,8 +1046,59 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tts?.stop()
         tts?.shutdown()
         speechRecognizer?.destroy()
+        pomodoroTimer?.cancel()
         toneGen?.release()
         super.onDestroy()
+    }
+
+    private fun startPomodoro(mins: Int) {
+        pomodoroTimer?.cancel()
+        pomodoroBanner?.visibility = View.VISIBLE
+        pomodoroTimer = object : CountDownTimer(mins * 60_000L, 1000L) {
+            override fun onTick(left: Long) {
+                val s = left / 1000L
+                pomodoroBanner?.text = String.format(trLocale, "⏱ ODAK SAYACI: %02d:%02d  (Durdurmak için dokun)", s / 60L, s % 60L)
+            }
+            override fun onFinish() {
+                pomodoroBanner?.visibility = View.GONE
+                pomodoroTimer = null
+                JarvisHudAudio.play("done", JarvisStore.getBool(this@MainActivity, "sfx_enabled", true))
+                JarvisVibrate.pulse(this@MainActivity, 500)
+                addJarvisReply("Odak süresi tamamlandı! Kısa bir mola verebilirsiniz.", true)
+            }
+        }.start()
+    }
+
+    private fun stopPomodoro() {
+        pomodoroTimer?.cancel()
+        pomodoroTimer = null
+        pomodoroBanner?.visibility = View.GONE
+    }
+
+    private fun showSharedTextDialog(shared: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Paylaşılan Metin")
+            .setItems(arrayOf("Özetle", "Çevir", "Notlara Kaydet", "Komut Olarak Gönder")) { _, w ->
+                when (w) {
+                    0 -> {
+                        JarvisStore.appendChat(this, "user", "Paylaşılan metni özetle")
+                        renderChatHistory(); setState(JarvisState.THINKING)
+                        val sents = shared.split(Regex("(?<=[.!?])\\s+")).filter { it.isNotBlank() }
+                        val localSum = if (sents.size <= 2) "Kısa metin: ${shared.take(300)}" else "Yerel özet: ${sents.take(2).joinToString(" ")}"
+                        JarvisV3Router.handleAiText(this, "Şu metni Türkçe kısa ve maddeli özetle:\n$shared", localSum, engineCallback)
+                    }
+                    1 -> {
+                        JarvisStore.appendChat(this, "user", "Paylaşılan metni çevir")
+                        renderChatHistory(); setState(JarvisState.THINKING)
+                        JarvisV3Router.handleAiText(this, "Şu metni Türkçe ise İngilizceye, başka dildeyse Türkçeye çevir:\n$shared",
+                            "Çevrimdışı modda çeviri için isteğe bağlı Ollama veya Gemini bağlantısı gerekiyor.", engineCallback)
+                    }
+                    2 -> { JarvisStore.addNote(this, shared); addJarvisReply("Paylaşılan metin notlara kaydedildi.", true) }
+                    3 -> submitCommand(shared)
+                }
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
     }
     class ArcReactorView(context: Context) : View(context) {
         var state: JarvisState = JarvisState.IDLE
