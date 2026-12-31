@@ -173,8 +173,10 @@ object JarvisEmbeddedEngine {
                 }
 
                 val ramGb = JarvisLocalLLM.getDeviceRamGb(app)
-                val ctxSize = if (ramGb >= 7) 1536 else 1024
-                val threads = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(2, 4)
+                val defCtx = if (ramGb >= 6) 768 else 512
+            val ctxSize = JarvisStore.getInt(app, "llm_ctx", defCtx).coerceIn(512, 2048)
+                val savedT = JarvisStore.getInt(app, "llm_threads", 0)
+            val threads = if (savedT in 1..6) savedT else (Runtime.getRuntime().availableProcessors() - 2).coerceIn(3, 4)
                 val bin = binaryFile(app)
                 if (!bin.canExecute()) try { bin.setExecutable(true) } catch (_: Exception) { }
 
@@ -185,7 +187,8 @@ object JarvisEmbeddedEngine {
                     "--port", PORT.toString(),
                     "-c", ctxSize.toString(),
                     "-t", threads.toString(),
-                    "-ngl", "0"
+                    "-ngl", "0",
+                "-np", "1"
                 ).redirectErrorStream(true)
 
                 val libDir = app.applicationInfo.nativeLibraryDir
