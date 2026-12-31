@@ -259,6 +259,7 @@ object JarvisV4UI {
             .setCancelable(false)
             .setNegativeButton("İptal") { _, _ -> JarvisLocalLLM.cancelDownload() }
             .show()
+        dlg.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Thread {
             val res = JarvisLocalLLM.downloadModel(act, url, fileName) { pct, txt ->
                 ui.post {
@@ -515,6 +516,36 @@ object JarvisV4UI {
                 Toast.makeText(act, "Güvenlik ayarları kaydedildi.", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    fun promptFirstLaunchModel(act: Activity, onMessage: (String) -> Unit) {
+        if (act.isFinishing || act.isDestroyed) return
+        if (!JarvisEmbeddedEngine.hasBinary(act)) return
+        if (JarvisLocalLLM.listDownloaded(act).isNotEmpty()) return
+        val prefs = act.getSharedPreferences("jarvis_v4_llm", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("skip_first_model_prompt", false)) return
+        val p3 = JarvisLocalLLM.presets.firstOrNull { it.id == "qwen3" } ?: return
+        val p15 = JarvisLocalLLM.presets.firstOrNull { it.id == "qwen15" } ?: return
+        AlertDialog.Builder(act)
+            .setTitle("Yerel AI Modelini İndir")
+            .setMessage(
+                "J.A.R.V.I.S. motoru (llama-server) APK içinde hazır.\n" +
+                "Gemini ve internet olmadan doğal Türkçe sohbet için bir kez model indirin:\n\n" +
+                "• Qwen2.5 3B (~2.1 GB): En güçlü Türkçe (8 GB RAM önerilir)\n" +
+                "• Qwen2.5 1.5B (~1.1 GB): Yaklaşık 2x daha hızlı yanıt\n\n" +
+                "Wi-Fi ve en az 3 GB boş alan önerilir."
+            )
+            .setCancelable(false)
+            .setPositiveButton("3B İndir (~2.1 GB)") { _, _ ->
+                startModelDownload(act, p3.url, p3.fileName, onMessage)
+            }
+            .setNeutralButton("1.5B İndir (~1.1 GB)") { _, _ ->
+                startModelDownload(act, p15.url, p15.fileName, onMessage)
+            }
+            .setNegativeButton("Şimdi Değil") { _, _ ->
+                prefs.edit().putBoolean("skip_first_model_prompt", true).apply()
+            }
             .show()
     }
 }
