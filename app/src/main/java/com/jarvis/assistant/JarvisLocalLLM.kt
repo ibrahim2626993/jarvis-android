@@ -253,6 +253,12 @@ object JarvisLocalLLM {
         val usedWeb = webPack != null && webPack.results.isNotEmpty()
         val usedRag = ragHits.isNotEmpty()
 
+        // 0) APK içi gömülü motor yükleniyorsa bekle
+        if (!requestCancel.get() && (JarvisEmbeddedEngine.state == JarvisEmbeddedEngine.State.STARTING ||
+                JarvisEmbeddedEngine.state == JarvisEmbeddedEngine.State.COPYING_MODEL)) {
+            JarvisEmbeddedEngine.waitUntilReady(25_000L)
+        }
+
         // 1) Telefon içi llama-server (OpenAI uyumlu)
         if (!requestCancel.get()) {
             askLocalOpenAI(ctx, cleaned, sys)?.let {
@@ -321,9 +327,9 @@ object JarvisLocalLLM {
 
     private fun buildMessages(ctx: Context, userQuery: String, systemPrompt: String): JSONArray {
         val arr = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
-        for (m in JarvisStore.getChat(ctx).takeLast(6)) {
+        for (m in JarvisStore.getChat(ctx).takeLast(4)) {
             val role = if (m.role == "user") "user" else "assistant"
-            arr.put(JSONObject().put("role", role).put("content", m.text.take(600)))
+            arr.put(JSONObject().put("role", role).put("content", m.text.take(350)))
         }
         arr.put(JSONObject().put("role", "user").put("content", userQuery))
         return arr
@@ -336,9 +342,9 @@ object JarvisLocalLLM {
             .put("model", getActiveModel(ctx).ifBlank { "local" })
             .put("messages", buildMessages(ctx, userQuery, systemPrompt))
             .put("temperature", 0.7)
-            .put("max_tokens", 768)
+            .put("max_tokens", 512)
             .put("stream", false)
-        val raw = postJson("$base/v1/chat/completions", body, 1200, 35_000) ?: return null
+        val raw = postJson("$base/v1/chat/completions", body, 2500, 90_000) ?: return null
         return try {
             JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)
                 ?.optJSONObject("message")?.optString("content")?.trim()?.ifEmpty { null }
@@ -411,6 +417,6 @@ object JarvisLocalLLM {
             "İndirilen GGUF: ${models.size} | Aktif: $active\n" +
             "Telefon Sunucu: ${getLocalServerUrl(ctx)}\n" +
             "Pardus Ollama: $ollama\n" +
-            "Son Beyin: ${getLastBackend(ctx)}"
+            "Son Beyin: ${getLastBackend(ctx)}\nGömülü Motor: ${JarvisEmbeddedEngine.shortStatus()}"
     }
 }
