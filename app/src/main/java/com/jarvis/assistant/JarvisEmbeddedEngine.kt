@@ -173,8 +173,8 @@ object JarvisEmbeddedEngine {
                 }
 
                 val ramGb = JarvisLocalLLM.getDeviceRamGb(app)
-                val ctxSize = if (ramGb >= 5) 2048 else 1024
-                val threads = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(2, 6)
+                val ctxSize = if (ramGb >= 7) 1536 else 1024
+                val threads = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(2, 4)
                 val bin = binaryFile(app)
                 if (!bin.canExecute()) try { bin.setExecutable(true) } catch (_: Exception) { }
 
