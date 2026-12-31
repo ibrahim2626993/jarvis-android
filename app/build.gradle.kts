@@ -33,3 +33,7 @@ android {
         jvmTarget = "17"
     }
 }
+
+dependencies {
+    implementation("com.github.mwiede:jsch:2.28.10")
+}
