@@ -156,7 +156,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         renderChatHistory()
                     }
                     event == "OPEN_CAMERA" -> openScanChooser()
-            event == "OPEN_PAIR_UI" -> PairingUi.show(this) { msg -> android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show() }
+            event == "OPEN_PAIR_UI" -> PairingUi.show(this@MainActivity) { msg -> android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_LONG).show() }
                     event.startsWith("POMODORO:") -> startPomodoro(event.removePrefix("POMODORO:").toIntOrNull() ?: 25)
                     event == "POMODORO_STOP" -> stopPomodoro()
                     event == "BARGE_IN" -> {
