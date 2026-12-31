@@ -165,7 +165,9 @@ object JarvisV3Router {
         Regex("son\\s+(?:bildirime|mesaja)\\s+(.+)", RegexOption.IGNORE_CASE).find(cleaned)?.let { m ->
             val msg = m.groupValues[1]
                 .replace(Regex("\\s+(yaz|gönder|gonder|yanıtla|yanitla|cevapla)$", RegexOption.IGNORE_CASE), "").trim()
-            postReply(cb, JarvisReplyStore.sendReply(ctx, "", msg)); return
+            if (JarvisApproval.request(ctx, "Bildirime Yanıt Gönder", msg.take(100), onApprove = {
+                postReply(cb, JarvisReplyStore.sendReply(ctx, "", msg))
+            })) { JarvisApproval.getPending()?.let { postReply(cb, JarvisApproval.promptText(it)) } }; return
         }
         Regex("^(.+?)(?:'?(?:y?[ea]))\\s+[\"“']?(.+?)[\"”']?\\s+(yanıtla|yanitla|cevapla|yaz|gönder|gonder)$", RegexOption.IGNORE_CASE)
             .find(cleaned)?.let { m ->
@@ -173,7 +175,9 @@ object JarvisV3Router {
                 val body = m.groupValues[2].trim()
                 val verb = JarvisLocalAI.trNorm(m.groupValues[3])
                 if (verb == "yanitla" || verb == "cevapla" || JarvisReplyStore.hasSender(who)) {
-                    postReply(cb, JarvisReplyStore.sendReply(ctx, who, body)); return
+                    if (JarvisApproval.request(ctx, "$who Kişisine Yanıt", body.take(100), onApprove = {
+                        postReply(cb, JarvisReplyStore.sendReply(ctx, who, body))
+                    })) { JarvisApproval.getPending()?.let { postReply(cb, JarvisApproval.promptText(it)) } }; return
                 }
             }
 
@@ -265,29 +269,19 @@ object JarvisV3Router {
     }
 
     fun handleAiText(ctx: Context, prompt: String, fallbackLocal: String, cb: EngineCallback) {
-        val key = JarvisStore.getString(ctx, "gemini_key").trim()
         Thread {
-            val sys = JarvisLocalAI.personaPrompt(ctx)
-            JarvisBridge.askOllama(ctx, prompt, sys)?.let { postReply(cb, it); return@Thread }
-            if (key.isNotBlank()) {
-                askGeminiLong(ctx, prompt, key)?.let { postReply(cb, it); return@Thread }
-            }
-            postReply(cb, fallbackLocal)
+            val rep = JarvisLocalLLM.answerSmart(ctx, prompt, forceWeb = false)
+            val ok = rep.backend == "Telefon LLM (llama-server)" || rep.backend == "Pardus Ollama" ||
+                rep.backend == "Native GGUF" || rep.backend == "Gemini (Opsiyonel)"
+            postReply(cb, if (ok) rep.text else fallbackLocal)
         }.start()
     }
 
     fun handleAiFallback(ctx: Context, userQuery: String, apiKey: String, cb: EngineCallback) {
-        val key = apiKey.trim().ifBlank { JarvisStore.getString(ctx, "gemini_key").trim() }
-        val localDirect = JarvisLocalAI.answerLocal(ctx, userQuery)
         Thread {
-            val sys = JarvisLocalAI.personaPrompt(ctx)
-            if (JarvisBridge.isOllamaConfigured(ctx)) {
-                JarvisBridge.askOllama(ctx, userQuery, sys)?.let { postReply(cb, it); return@Thread }
-            }
-            if (key.isNotBlank()) {
-                askGeminiLong(ctx, userQuery, key)?.let { postReply(cb, it); return@Thread }
-            }
-            postReply(cb, localDirect ?: JarvisLocalAI.smartFallback(ctx, userQuery))
+            val rep = JarvisLocalLLM.answerSmart(ctx, userQuery, forceWeb = false, apiKeyOverride = apiKey)
+            val text = if (rep.usedWeb || rep.usedRag) "[${rep.backend}]\n${rep.text}" else rep.text
+            postReply(cb, text)
         }.start()
     }
 
