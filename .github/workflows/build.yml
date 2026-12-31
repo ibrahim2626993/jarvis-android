@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,13 +39,14 @@ jobs:
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-APK
+          name: Jarvis-APK-v2
           path: Jarvis.apk
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: jarvis-v1
-          name: J.A.R.V.I.S. Android v1
+          tag_name: jarvis-latest
+          name: J.A.R.V.I.S. Android v2.0
+          body: "Çoklu uyandırma (Jarvis / Hey Jarvis + Türkçe benzetme), Nöbet Modu, sallama & el sallama, Protokoller, Kamera Tarama, Bildirim Okuyucu, Yüzen Baloncuk ve Çok Turlu Gemini AI."
           files: Jarvis.apk
           make_latest: true
