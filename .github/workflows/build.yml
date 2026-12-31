@@ -63,14 +63,14 @@ jobs:
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-APK-v3
+          name: Jarvis-APK-v4
           path: Jarvis.apk
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: jarvis-latest
-          name: J.A.R.V.I.S. Android v3.0
-          body: "Yerel küçük AI (JarvisLocalAI), isteğe bağlı Ollama/Gemini, canlı Open-Meteo hava durumu, HUD Widget, bildirimlere sesli yanıt, pano/paylaşım menüsü, canlı Pomodoro, HUD ses efektleri, kişilik modları ve Pardus Wi-Fi köprüsü."
+          name: J.A.R.V.I.S. Android v4.0
+          body: "Gemini'siz akıllı LLM yöneticisi (llama-server/Ollama/GGUF), ücretsiz web arama (SearXNG/DDG/Wikipedia), SQLite Kişisel Beyin (.jarvispack + çalışma soruları), Master-Lock çoklu cihaz ve en yakın cihaz keşfi, elle pano/dosya aktarımı, Ekran Ajanı (AccessibilityService), Shizuku köprüsü, Otomasyon Kuralları, Çift Kademeli Sesli+Dokunmalı Onay, Barge-In ve Acil Durum/Kayıp Cihaz alarmı."
           files: Jarvis.apk
           make_latest: true
