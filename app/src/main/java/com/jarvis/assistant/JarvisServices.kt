@@ -142,6 +142,7 @@ object JarvisVibrate {
 
 class JarvisNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        JarvisReplyStore.capture(sbn, packageName)
         val pkg = sbn.packageName ?: return
         if (pkg == packageName || pkg == "android" || pkg == "com.android.systemui") return
         if (sbn.isOngoing) return
@@ -380,6 +381,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener, SensorEventListene
             ACTION_TOGGLE_PAUSE -> {
                 isPaused = !isPaused
                 updateNotification()
+                JarvisWidgetProvider.refreshAll(this)
                 if (isPaused) stopListenNow() else scheduleListen(300)
                 return START_STICKY
             }
@@ -403,6 +405,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener, SensorEventListene
         }
 
         JarvisStore.setBool(this, "sentinel_enabled", true)
+        JarvisWidgetProvider.refreshAll(this)
         scheduleListen(700)
         return START_STICKY
     }
@@ -600,7 +603,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener, SensorEventListene
     private fun triggerWake(commandAfter: String) {
         JarvisVibrate.pulse(this, 60)
         if (JarvisStore.getBool(this, "sfx_enabled", true)) {
-            try { toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP2, 120) } catch (_: Exception) { }
+            JarvisHudAudio.play("listen", true)
         }
         if (commandAfter.isNotBlank()) {
             executeInBackground(commandAfter)
@@ -622,7 +625,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener, SensorEventListene
         isBusy = true
         stopListenNow()
         JarvisStore.appendChat(this, "user", cmd)
-        JarvisEngine.handleCommand(this, cmd, object : EngineCallback {
+        JarvisV3Router.handleCommand(this, cmd, object : EngineCallback {
             override fun onReply(reply: String, userText: String?, speak: Boolean) {
                 uiHandler.post {
                     JarvisStore.appendChat(this@JarvisService, "jarvis", reply)
@@ -730,6 +733,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener, SensorEventListene
         try { sensorManager?.unregisterListener(this) } catch (_: Exception) { }
         tts?.stop(); tts?.shutdown()
         toneGen?.release()
+        JarvisWidgetProvider.refreshAll(this)
         super.onDestroy()
     }
 }
