@@ -1178,7 +1178,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     1 -> {
                         JarvisStore.appendChat(this, "user", "Paylaşılan metni çevir")
                         renderChatHistory(); setState(JarvisState.THINKING)
-                        JarvisV3Router.handleAiText(this, "Şu metni Türkçe ise İngilizceye, başka dildeyse Türkçeye çevir:\n$shared",
+                        JarvisV3Router.handleAiText(this, "Şu metni Türkçe ise İngilizceye, başka dildeyse Türkçeye çevir:\n$shared", engineCallback)
                     }
                     2 -> { JarvisStore.addNote(this, shared); addJarvisReply("Paylaşılan metin notlara kaydedildi.", true) }
                     3 -> submitCommand(shared)
