@@ -71,7 +71,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     companion object {
         const val EXTRA_AUTO_LISTEN = "extra_auto_listen"
-        const val APP_VERSION_NAME = "3.0"
+        const val APP_VERSION_NAME = "4.0"
         const val GITHUB_RELEASES_API = "https://api.github.com/repos/ibrahim2626993/jarvis-android/releases/latest"
         private const val REQ_PERMS = 101
         private const val REQ_CAMERA = 201
@@ -118,6 +118,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var userManuallyStoppedSpeech = false
     private var pomodoroTimer: CountDownTimer? = null
     private var pomodoroBanner: TextView? = null
+    private var approvalBanner: LinearLayout? = null
+    private var approvalText: TextView? = null
+    private val approvalBridge = object : JarvisApproval.UiBridge {
+        override fun onPendingChanged(pending: JarvisApproval.Pending?) {
+            updateApprovalBanner(pending)
+        }
+    }
 
     private val powerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -151,6 +158,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     event == "OPEN_CAMERA" -> openScanChooser()
                     event.startsWith("POMODORO:") -> startPomodoro(event.removePrefix("POMODORO:").toIntOrNull() ?: 25)
                     event == "POMODORO_STOP" -> stopPomodoro()
+                    event == "BARGE_IN" -> {
+                        userManuallyStoppedSpeech = true
+                        try { tts?.stop() } catch (_: Exception) { }
+                        JarvisLocalLLM.cancelActiveRequest()
+                    }
+                    event == "OPEN_V4_PANEL" -> JarvisV4UI.showControlCenter(this) { msg -> uiHandler.post { addJarvisReply(msg, true) } }
+                    event.startsWith("OPEN_FILE_SEND:") -> JarvisV4UI.launchFileSend(this, event.removePrefix("OPEN_FILE_SEND:"))
                 }
             }
         }
@@ -173,6 +187,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         handleIncomingIntent(intent)
         requestBasicPermissions()
         JarvisHudAudio.play("startup", JarvisStore.getBool(this, "sfx_enabled", true))
+        JarvisApproval.uiBridge = approvalBridge
+        JarvisAuto.registerRuntime(this)
+        JarvisAuto.onSpeakHook = { msg -> uiHandler.post { addJarvisReply(msg, true) } }
+        JarvisAgentServer.onSpeakHook = { msg -> uiHandler.post { addJarvisReply(msg, true) } }
+        if (JarvisMesh.isLockedAgent(this)) JarvisAgentServer.start(this)
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -210,6 +229,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onResume()
         JarvisService.setAppForeground(true)
         JarvisWidgetProvider.refreshAll(this)
+        updateApprovalBanner(JarvisApproval.getPending())
         refreshSentinelButton()
         updateBatteryLabel()
         renderChatHistory()
@@ -260,7 +280,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         titleText = TextView(this).apply {
-            text = "J.A.R.V.I.S. v3"
+            text = "J.A.R.V.I.S. v4"
             textSize = 18f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             letterSpacing = 0.14f
@@ -318,6 +338,44 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { stopPomodoro(); Toast.makeText(this@MainActivity, "Odak sayacı durduruldu.", Toast.LENGTH_SHORT).show() }
         }
         rootLayout.addView(pomodoroBanner)
+        approvalBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = roundedBg(Color.parseColor("#2E1408"), Color.parseColor("#FF6E40"), 12)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+            val tv = TextView(this@MainActivity).apply {
+                setTextColor(Color.parseColor("#FFD180"))
+                textSize = 12f
+                typeface = Typeface.MONOSPACE
+            }
+            approvalText = tv
+            addView(tv)
+            val btnRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+            }
+            val okBtn = Button(this@MainActivity).apply {
+                text = "ONAYLA"
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                background = roundedBg(Color.parseColor("#14532D"), Color.parseColor("#4ADE80"), 8)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(4) }
+                setOnClickListener { addJarvisReply(JarvisApproval.approveCurrent(), true) }
+            }
+            val cancelBtn = Button(this@MainActivity).apply {
+                text = "İPTAL"
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                background = roundedBg(Color.parseColor("#5C1616"), Color.parseColor("#FF5252"), 8)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(4) }
+                setOnClickListener { addJarvisReply(JarvisApproval.cancelCurrent(), true) }
+            }
+            btnRow.addView(okBtn)
+            btnRow.addView(cancelBtn)
+            addView(btnRow)
+        }
+        rootLayout.addView(approvalBanner)
 
         reactorView = ArcReactorView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.85f).apply {
@@ -359,7 +417,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val chips = listOf(
-            "Hava durumu", "25 dk pomodoro", "Panoyu oku", "Kim yazdı", "Yazı tura", "Zar at", "Sabah brifingi", "Uyku protokolü", "Odak protokolü",
+            "V4 Panel", "İnternette ara", "Cihazları tara", "Dosya gönder", "Ekranı oku", "Otomasyon listele", "5 soru çıkar", "Hava durumu", "25 dk pomodoro", "Panoyu oku", "Kim yazdı", "Yazı tura", "Zar at", "Sabah brifingi", "Uyku protokolü", "Odak protokolü",
             "07:30 alarm kur", "5 dakika sayaç kur", "Feneri aç",
             "Yeni mesajım var mı", "Notlarım", "Durum raporu", "📷 Tara"
         )
@@ -630,7 +688,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addJarvisReply("Efendim, sizi dinliyorum.", true)
             return
         }
-        JarvisV3Router.handleCommand(this, effective, engineCallback)
+        JarvisLocalLLM.cancelActiveRequest()
+        try { tts?.stop() } catch (_: Exception) { }
+        JarvisV4Router.handleCommand(this, effective, engineCallback)
     }
 
     private fun addJarvisReply(reply: String, speak: Boolean) {
@@ -740,6 +800,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (JarvisV4UI.handleActivityResult(this, requestCode, resultCode, data) { msg -> uiHandler.post { addJarvisReply(msg, true) } }) {
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK || data == null) return
         val bmp: Bitmap? = when (requestCode) {
@@ -868,6 +932,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         box.addView(keyInput)
         box.addView(label("Gemini Model:"))
         box.addView(modelInput)
+        box.addView(actionBtn("V4 Kontrol Merkezi (LLM / Cihazlar / Beyin / Otomasyon)") {
+            JarvisV4UI.showControlCenter(this) { msg -> uiHandler.post { addJarvisReply(msg, true) } }
+        })
         box.addView(label("Kişilik Modu:"))
         box.addView(personaSpinner)
         box.addView(label("Hava Durumu Şehri (Ücretsiz Open-Meteo):"))
@@ -934,7 +1001,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         box.addView(actionBtn("GitHub'dan Güncelleme Kontrol Et") { checkForUpdate() })
 
         AlertDialog.Builder(this)
-            .setTitle("J.A.R.V.I.S. V3 Ayarları")
+            .setTitle("J.A.R.V.I.S. V4 Ayarları")
             .setView(scroll)
             .setPositiveButton("Kaydet") { _, _ ->
                 JarvisStore.setWakeWordsRaw(this, wakeInput.text.toString())
@@ -963,6 +1030,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
             .setNegativeButton("Kapat", null)
             .show()
+    }
+
+    private fun updateApprovalBanner(pending: JarvisApproval.Pending?) {
+        if (pending == null) {
+            approvalBanner?.visibility = View.GONE
+            return
+        }
+        approvalText?.text = "ONAY BEKLENİYOR: ${pending.title}" +
+            (if (pending.detail.isNotBlank()) "\n${pending.detail}" else "") +
+            "\nDokunun veya sesle 'onaylıyorum' / 'iptal' deyin."
+        approvalBanner?.visibility = View.VISIBLE
     }
 
     private fun openProtocolsDialog() {
@@ -1047,6 +1125,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tts?.shutdown()
         speechRecognizer?.destroy()
         pomodoroTimer?.cancel()
+        if (JarvisApproval.uiBridge === approvalBridge) JarvisApproval.uiBridge = null
         toneGen?.release()
         super.onDestroy()
     }
