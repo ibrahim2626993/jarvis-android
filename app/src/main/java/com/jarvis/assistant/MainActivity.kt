@@ -192,6 +192,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         JarvisAuto.onSpeakHook = { msg -> uiHandler.post { addJarvisReply(msg, true) } }
         JarvisAgentServer.onSpeakHook = { msg -> uiHandler.post { addJarvisReply(msg, true) } }
         if (JarvisMesh.isLockedAgent(this)) JarvisAgentServer.start(this)
+        JarvisEmbeddedEngine.startAsync(this) { msg ->
+            uiHandler.post { addJarvisReply(msg, false) }
+        }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -1141,6 +1144,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         speechRecognizer?.destroy()
         pomodoroTimer?.cancel()
         if (JarvisApproval.uiBridge === approvalBridge) JarvisApproval.uiBridge = null
+        if (isFinishing) JarvisEmbeddedEngine.stop()
         toneGen?.release()
         super.onDestroy()
     }
