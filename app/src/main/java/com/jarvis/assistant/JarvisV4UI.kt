@@ -124,7 +124,7 @@ object JarvisV4UI {
             }.start()
             REQ_IMPORT_GGUF -> {
                 safeNotify(onMessage, "GGUF model kopyalanıyor...")
-                Thread { safeNotify(onMessage, JarvisLocalLLM.importModelUri(act, uri).second) }.start()
+                Thread { val r = JarvisLocalLLM.importModelUri(act, uri); safeNotify(onMessage, r.second); if (r.first) JarvisEmbeddedEngine.startAsync(act, forceRestart = true) { m -> safeNotify(onMessage, m) } }.start()
             }
         }
         return true
@@ -271,7 +271,7 @@ object JarvisV4UI {
             }
             ui.post {
                 try { if (dlg.isShowing) dlg.dismiss() } catch (_: Exception) { }
-                onMessage(res.second)
+                onMessage(res.second); if (res.first) JarvisEmbeddedEngine.startAsync(act, forceRestart = true) { m -> safeNotify(onMessage, m) }
             }
         }.start()
     }
@@ -292,7 +292,7 @@ object JarvisV4UI {
                     .setItems(arrayOf("Aktif Model Yap", "Sil")) { _, c ->
                         if (c == 0) {
                             JarvisLocalLLM.setActiveModel(act, f.name)
-                            safeNotify(onMessage, "Aktif model: ${f.name}")
+                            safeNotify(onMessage, "Aktif model: ${f.name}"); JarvisEmbeddedEngine.startAsync(act, forceRestart = true) { m -> safeNotify(onMessage, m) }
                         } else {
                             JarvisLocalLLM.deleteModel(act, f.name)
                             safeNotify(onMessage, "Model silindi: ${f.name}")
