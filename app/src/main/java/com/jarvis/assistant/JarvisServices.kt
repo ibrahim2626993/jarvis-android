@@ -1,0 +1,735 @@
+package com.jarvis.assistant
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.drawable.Icon
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.service.quicksettings.Tile
+import android.service.quicksettings.TileService
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import java.util.Locale
+import kotlin.math.sqrt
+
+// ---------- HATIRLATICI PLANLAYICI & ALICILAR ----------
+
+object ReminderScheduler {
+    const val CHANNEL_REMINDERS = "jarvis_reminders"
+
+    fun ensureChannel(ctx: Context) {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val ch = NotificationChannel(CHANNEL_REMINDERS, "J.A.R.V.I.S. Hatırlatıcılar", NotificationManager.IMPORTANCE_HIGH)
+        ch.enableVibration(true)
+        nm.createNotificationChannel(ch)
+    }
+
+    fun schedule(ctx: Context, item: ReminderItem) {
+        ensureChannel(ctx)
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(ctx, ReminderReceiver::class.java).apply {
+            putExtra("rem_id", item.id)
+            putExtra("rem_text", item.text)
+        }
+        val pi = PendingIntent.getBroadcast(
+            ctx, item.id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, item.triggerAtMs, pi)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, item.triggerAtMs, pi)
+            }
+        } catch (_: SecurityException) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, item.triggerAtMs, pi)
+        }
+    }
+
+    fun rescheduleAll(ctx: Context) {
+        val now = System.currentTimeMillis()
+        JarvisStore.getReminders(ctx).forEach {
+            if (it.triggerAtMs > now) schedule(ctx, it)
+        }
+    }
+}
+
+class ReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getIntExtra("rem_id", 1001)
+        val text = intent.getStringExtra("rem_text") ?: "Hatırlatma"
+        JarvisStore.removeReminder(context, id)
+        ReminderScheduler.ensureChannel(context)
+        val openPi = PendingIntent.getActivity(
+            context, id, Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = Notification.Builder(context, ReminderScheduler.CHANNEL_REMINDERS)
+            .setSmallIcon(R.drawable.ic_jarvis)
+            .setContentTitle("J.A.R.V.I.S. Hatırlatıcısı")
+            .setContentText(text)
+            .setContentIntent(openPi)
+            .setAutoCancel(true)
+            .build()
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(id, notif)
+        JarvisVibrate.pulse(context, 300)
+    }
+}
+
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+            ReminderScheduler.rescheduleAll(context)
+        }
+    }
+}
+
+object JarvisVibrate {
+    fun pulse(ctx: Context, ms: Long) {
+        try {
+            val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            vib.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (_: Exception) { }
+    }
+}
+
+// ---------- BİLDİRİM OKUYUCU ----------
+
+class JarvisNotificationListener : NotificationListenerService() {
+    override fun onNotificationPosted(sbn: StatusBarNotification) {
+        val pkg = sbn.packageName ?: return
+        if (pkg == packageName || pkg == "android" || pkg == "com.android.systemui") return
+        if (sbn.isOngoing) return
+        val extras = sbn.notification.extras ?: return
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return
+        val appLabel = try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Exception) { pkg }
+        JarvisStore.addNotification(appLabel, title, text)
+    }
+}
+
+// ---------- HIZLI AYARLAR KUTUCUĞU ----------
+
+class JarvisTileService : TileService() {
+    override fun onStartListening() {
+        super.onStartListening()
+        qsTile?.apply {
+            label = "J.A.R.V.I.S."
+            state = Tile.STATE_ACTIVE
+            updateTile()
+        }
+    }
+
+    override fun onClick() {
+        super.onClick()
+        val i = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(MainActivity.EXTRA_AUTO_LISTEN, true)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val pi = PendingIntent.getActivity(this, 77, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            startActivityAndCollapse(pi)
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityAndCollapse(i)
+        }
+    }
+}
+
+// ---------- YÜZEN MİNİ ARC REACTOR BALONCUĞU ----------
+
+class JarvisOverlayService : Service() {
+    companion object {
+        @Volatile var isRunning = false
+    }
+
+    private var wm: WindowManager? = null
+    private var bubbleView: View? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf(); return
+        }
+        wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val sizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 54f, resources.displayMetrics).toInt()
+        val params = WindowManager.LayoutParams(
+            sizePx, sizePx,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 24
+            y = 320
+        }
+
+        val view = object : View(this) {
+            private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            override fun onDraw(c: Canvas) {
+                val r = width / 2f
+                p.style = Paint.Style.FILL
+                p.color = Color.parseColor("#CC031326")
+                c.drawCircle(r, r, r - 2f, p)
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 5f
+                p.color = Color.parseColor("#00E5FF")
+                c.drawCircle(r, r, r - 5f, p)
+                p.strokeWidth = 3f
+                p.color = Color.parseColor("#80D8FF")
+                c.drawCircle(r, r, r * 0.56f, p)
+                p.style = Paint.Style.FILL
+                p.color = Color.parseColor("#E1F5FE")
+                c.drawCircle(r, r, r * 0.25f, p)
+            }
+        }
+
+        var startX = 0; var startY = 0
+        var touchX = 0f; var touchY = 0f
+        var downTime = 0L
+
+        view.setOnTouchListener { _, ev ->
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = params.x; startY = params.y
+                    touchX = ev.rawX; touchY = ev.rawY
+                    downTime = System.currentTimeMillis()
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    params.x = startX + (ev.rawX - touchX).toInt()
+                    params.y = startY + (ev.rawY - touchY).toInt()
+                    try { wm?.updateViewLayout(view, params) } catch (_: Exception) { }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val dt = System.currentTimeMillis() - downTime
+                    val dist = sqrt((ev.rawX - touchX) * (ev.rawX - touchX) + (ev.rawY - touchY) * (ev.rawY - touchY))
+                    if (dist < 16f) {
+                        if (dt > 650) {
+                            stopSelf()
+                        } else {
+                            JarvisVibrate.pulse(this, 45)
+                            startActivity(Intent(this, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                putExtra(MainActivity.EXTRA_AUTO_LISTEN, true)
+                            })
+                        }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        bubbleView = view
+        wm?.addView(view, params)
+        isRunning = true
+    }
+
+    override fun onDestroy() {
+        isRunning = false
+        bubbleView?.let { try { wm?.removeView(it) } catch (_: Exception) { } }
+        super.onDestroy()
+    }
+}
+
+// ---------- NÖBET MODU: ÇOKLU UYANDIRMA + SALLAMA + YAKINLIK ----------
+
+class JarvisService : Service(), TextToSpeech.OnInitListener, SensorEventListener {
+
+    companion object {
+        const val ACTION_START = "com.jarvis.assistant.SENTINEL_START"
+        const val ACTION_TOGGLE_PAUSE = "com.jarvis.assistant.SENTINEL_PAUSE"
+        const val ACTION_STOP = "com.jarvis.assistant.SENTINEL_STOP"
+        const val CHANNEL_SENTINEL = "jarvis_sentinel"
+        const val NOTIF_ID = 42
+
+        @Volatile var isRunning = false
+        @Volatile var isPaused = false
+        @Volatile var appInForeground = false
+        @Volatile var currentInstance: JarvisService? = null
+
+        fun setAppForeground(fg: Boolean) {
+            appInForeground = fg
+            currentInstance?.onAppForegroundChanged(fg)
+        }
+    }
+
+    private val uiHandler = Handler(Looper.getMainLooper())
+        private var recognizer: SpeechRecognizer? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var toneGen: ToneGenerator? = null
+    private var sensorManager: SensorManager? = null
+    private var isListening = false
+    @Volatile private var isBusy = false
+    private var awaitingCommandUntilMs = 0L
+    private var screenInteractive = true
+
+    private var lastShakeTime = 0L
+    private var shakeCount = 0
+    private var lastProxNear = false
+    private var lastProxTime = 0L
+    private var proxWaveCount = 0
+
+    private val ttsTimeoutRunnable = Runnable {
+        if (isBusy) {
+            isBusy = false
+            scheduleListen(400)
+        }
+    }
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_ON -> {
+                    screenInteractive = true
+                    scheduleListen(500)
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenInteractive = false
+                    if (!canListenNow()) stopListenNow()
+                }
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        currentInstance = this
+        isRunning = true
+        isPaused = false
+        ensureChannel()
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        screenInteractive = pm.isInteractive
+
+        toneGen = try { ToneGenerator(AudioManager.STREAM_MUSIC, 45) } catch (_: Exception) { null }
+        tts = TextToSpeech(this, this)
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        registerSensors()
+
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(screenReceiver, filter)
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_TOGGLE_PAUSE -> {
+                isPaused = !isPaused
+                updateNotification()
+                if (isPaused) stopListenNow() else scheduleListen(300)
+                return START_STICKY
+            }
+        }
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        try {
+            val notif = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+        } catch (_: SecurityException) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        JarvisStore.setBool(this, "sentinel_enabled", true)
+        scheduleListen(700)
+        return START_STICKY
+    }
+
+    private fun ensureChannel() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val ch = NotificationChannel(CHANNEL_SENTINEL, "J.A.R.V.I.S. Nöbet Modu", NotificationManager.IMPORTANCE_LOW)
+        ch.setSound(null, null)
+        nm.createNotificationChannel(ch)
+    }
+
+    private fun buildNotification(): Notification {
+        val words = JarvisStore.getWakeWords(this).take(3).joinToString(", ")
+        val content = if (isPaused) "Duraklatıldı (Devam için dokunun)" else "Dinleniyor: $words"
+
+        val openPi = PendingIntent.getActivity(
+            this, 10, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val pausePi = PendingIntent.getService(
+            this, 11, Intent(this, JarvisService::class.java).setAction(ACTION_TOGGLE_PAUSE),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopPi = PendingIntent.getService(
+            this, 12, Intent(this, JarvisService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val pauseLabel = if (isPaused) "Devam" else "Duraklat"
+        val pauseIcon = Icon.createWithResource(
+            this,
+            if (isPaused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause
+        )
+        val stopIcon = Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel)
+
+        return Notification.Builder(this, CHANNEL_SENTINEL)
+            .setSmallIcon(R.drawable.ic_jarvis)
+            .setContentTitle("J.A.R.V.I.S. Nöbet Modu")
+            .setContentText(content)
+            .setOngoing(true)
+            .setContentIntent(openPi)
+            .addAction(Notification.Action.Builder(pauseIcon, pauseLabel, pausePi).build())
+            .addAction(Notification.Action.Builder(stopIcon, "Kapat", stopPi).build())
+            .build()
+    }
+
+    private fun updateNotification() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIF_ID, buildNotification())
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            tts?.language = Locale("tr", "TR")
+            tts?.setSpeechRate(JarvisStore.getFloat(this, "tts_rate", 1.03f))
+            tts?.setPitch(JarvisStore.getFloat(this, "tts_pitch", 0.95f))
+            val savedVoice = JarvisStore.getString(this, "tts_voice")
+            if (savedVoice.isNotBlank()) {
+                tts?.voices?.firstOrNull { it.name == savedVoice }?.let { tts?.voice = it }
+            }
+            ttsReady = true
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    uiHandler.removeCallbacks(ttsTimeoutRunnable)
+                    isBusy = false
+                    scheduleListen(400)
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    uiHandler.removeCallbacks(ttsTimeoutRunnable)
+                    isBusy = false
+                    scheduleListen(600)
+                }
+            })
+        }
+    }
+
+    fun onAppForegroundChanged(fg: Boolean) {
+        uiHandler.post {
+            if (fg) stopListenNow() else scheduleListen(600)
+        }
+    }
+
+    private fun canListenNow(): Boolean {
+        if (!isRunning || isPaused || appInForeground || isBusy) return false
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
+        if (JarvisStore.getBool(this, "sentinel_screen_only", true)) {
+            val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            if (!screenInteractive && !bm.isCharging) return false
+        }
+        return true
+    }
+
+    private val listenRunnable = Runnable { startListenNow() }
+
+    private fun scheduleListen(delayMs: Long) {
+        uiHandler.removeCallbacks(listenRunnable)
+        if (!canListenNow()) return
+        uiHandler.postDelayed(listenRunnable, delayMs)
+    }
+
+    private fun stopListenNow() {
+        uiHandler.removeCallbacks(listenRunnable)
+        isListening = false
+        try {
+            recognizer?.cancel()
+            recognizer?.destroy()
+        } catch (_: Exception) { }
+        recognizer = null
+    }
+
+    private fun startListenNow() {
+        if (!canListenNow() || isListening) return
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) return
+
+        val muteBeep = JarvisStore.getBool(this, "mute_beep_enabled", false)
+        if (muteBeep) temporarilyMuteNotification(true)
+
+        try {
+            recognizer?.destroy()
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        isListening = true
+                        if (muteBeep) uiHandler.postDelayed({ temporarilyMuteNotification(false) }, 300)
+                    }
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() { isListening = false }
+                    override fun onError(error: Int) {
+                        isListening = false
+                        if (muteBeep) temporarilyMuteNotification(false)
+                        val delay = when (error) {
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1600L
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 3000L
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                                isPaused = true; updateNotification(); 999999L
+                            }
+                            else -> 400L
+                        }
+                        if (delay < 100000L) scheduleListen(delay)
+                    }
+                    override fun onResults(results: Bundle?) {
+                        isListening = false
+                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                        val heard = matches.firstOrNull()?.trim().orEmpty()
+                        if (heard.isNotEmpty()) handleHeardText(heard, matches)
+                        else scheduleListen(350)
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+            }
+            val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            }
+            recognizer?.startListening(i)
+        } catch (_: Exception) {
+            isListening = false
+            if (muteBeep) temporarilyMuteNotification(false)
+            scheduleListen(1500)
+        }
+    }
+
+    private fun temporarilyMuteNotification(mute: Boolean) {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.adjustStreamVolume(
+                AudioManager.STREAM_NOTIFICATION,
+                if (mute) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE,
+                0
+            )
+        } catch (_: Exception) { }
+    }
+
+    private fun handleHeardText(primary: String, allCandidates: List<String>) {
+        if (System.currentTimeMillis() < awaitingCommandUntilMs) {
+            awaitingCommandUntilMs = 0L
+            executeInBackground(primary)
+            return
+        }
+        for (cand in allCandidates) {
+            val match = JarvisStore.matchWakeWord(this, cand)
+            if (match != null) {
+                triggerWake(match.commandAfter)
+                return
+            }
+        }
+        scheduleListen(350)
+    }
+
+    private fun triggerWake(commandAfter: String) {
+        JarvisVibrate.pulse(this, 60)
+        if (JarvisStore.getBool(this, "sfx_enabled", true)) {
+            try { toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP2, 120) } catch (_: Exception) { }
+        }
+        if (commandAfter.isNotBlank()) {
+            executeInBackground(commandAfter)
+        } else {
+            awaitingCommandUntilMs = System.currentTimeMillis() + 10_000L
+            speakFromService("Efendim?")
+            if (Settings.canDrawOverlays(this)) {
+                try {
+                    startActivity(Intent(this, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        putExtra(MainActivity.EXTRA_AUTO_LISTEN, true)
+                    })
+                } catch (_: Exception) { }
+            }
+        }
+    }
+
+    private fun executeInBackground(cmd: String) {
+        isBusy = true
+        stopListenNow()
+        JarvisStore.appendChat(this, "user", cmd)
+        JarvisEngine.handleCommand(this, cmd, object : EngineCallback {
+            override fun onReply(reply: String, userText: String?, speak: Boolean) {
+                uiHandler.post {
+                    JarvisStore.appendChat(this@JarvisService, "jarvis", reply)
+                    if (speak) {
+                        speakFromService(reply)
+                    } else {
+                        isBusy = false
+                        scheduleListen(500)
+                    }
+                }
+            }
+            override fun onActionEvent(event: String) {
+                uiHandler.post {
+                    if (event == "STOP_SENTINEL") {
+                        stopSelf()
+                    } else if (event == "OPEN_CAMERA") {
+                        try {
+                            startActivity(Intent(this@JarvisService, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            })
+                        } catch (_: Exception) { }
+                    }
+                }
+            }
+        })
+    }
+
+    private fun speakFromService(text: String) {
+        isBusy = true
+        uiHandler.post {
+            stopListenNow()
+            uiHandler.removeCallbacks(ttsTimeoutRunnable)
+            if (JarvisStore.getBool(this, "tts_enabled", true) && ttsReady) {
+                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "svc_${System.currentTimeMillis()}")
+                uiHandler.postDelayed(ttsTimeoutRunnable, 12_000L)
+            } else {
+                isBusy = false
+                scheduleListen(400)
+            }
+        }
+    }
+
+    // ---------- DONANIM SENSÖR TETİKLEYİCİLERİ ----------
+
+    private fun registerSensors() {
+        val sm = sensorManager ?: return
+        sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
+            sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+        }
+        sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)?.let {
+            sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+        }
+    }
+
+    override fun onSensorChanged(ev: SensorEvent) {
+        if (!isRunning || isPaused || appInForeground || isBusy) return
+        val now = System.currentTimeMillis()
+        when (ev.sensor.type) {
+            Sensor.TYPE_ACCELEROMETER -> {
+                if (!JarvisStore.getBool(this, "shake_enabled", true)) return
+                val x = ev.values[0] / SensorManager.GRAVITY_EARTH
+                val y = ev.values[1] / SensorManager.GRAVITY_EARTH
+                val z = ev.values[2] / SensorManager.GRAVITY_EARTH
+                val g = sqrt(x * x + y * y + z * z)
+                if (g > 2.6f) {
+                    if (now - lastShakeTime > 900L) shakeCount = 0
+                    if (now - lastShakeTime > 220L) {
+                        shakeCount++
+                        lastShakeTime = now
+                        if (shakeCount >= 2) {
+                            shakeCount = 0
+                            triggerWake("")
+                        }
+                    }
+                }
+            }
+            Sensor.TYPE_PROXIMITY -> {
+                if (!JarvisStore.getBool(this, "proximity_enabled", false)) return
+                val maxR = ev.sensor.maximumRange
+                val isNear = ev.values[0] < maxR * 0.6f
+                if (isNear && !lastProxNear) {
+                    if (now - lastProxTime > 1200L) proxWaveCount = 0
+                    proxWaveCount++
+                    lastProxTime = now
+                    if (proxWaveCount >= 2) {
+                        proxWaveCount = 0
+                        triggerWake("")
+                    }
+                }
+                lastProxNear = isNear
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    override fun onDestroy() {
+        isRunning = false
+        isPaused = false
+        currentInstance = null
+        JarvisStore.setBool(this, "sentinel_enabled", false)
+        uiHandler.removeCallbacks(ttsTimeoutRunnable)
+        stopListenNow()
+        try { unregisterReceiver(screenReceiver) } catch (_: Exception) { }
+        try { sensorManager?.unregisterListener(this) } catch (_: Exception) { }
+        tts?.stop(); tts?.shutdown()
+        toneGen?.release()
+        super.onDestroy()
+    }
+}
