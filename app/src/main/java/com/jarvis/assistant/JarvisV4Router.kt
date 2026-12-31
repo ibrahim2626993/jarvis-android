@@ -132,16 +132,7 @@ object JarvisV4Router {
         // 7) Ekran Ajani (AccessibilityService)
         if (handleScreenAgent(ctx, cleaned, n, cb)) return
 
-        // 8) Web arastirmasi (Gemini'siz)
-        if (n.startsWith("internette ara") || n.startsWith("webde ara") || n.startsWith("web de ara") ||
-            n.startsWith("googleda ara") || n.startsWith("google da ara") || n.startsWith("arastir")
-        ) {
-            Thread {
-                val rep = JarvisLocalLLM.answerSmart(ctx, cleaned, forceWeb = true)
-                postReply(cb, "[${rep.backend}]\n${rep.text}")
-            }.start()
-            return
-        }
+
 
         // 9) Kisisel Beyin (SQLite RAG + .jarvispack + soru uretici)
         if (n.contains("beyin durum") || n.contains("llm durum") || n.contains("model durum")) {
