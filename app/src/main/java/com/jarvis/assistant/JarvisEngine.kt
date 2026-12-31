@@ -762,52 +762,7 @@ object JarvisEngine {
     }
 
     private fun askGemini(ctx: Context, userQuery: String, apiKey: String, cb: EngineCallback) {
-        val model = JarvisStore.getString(ctx, "gemini_model", "gemini-2.5-flash").ifBlank { "gemini-2.5-flash" }
-        val historyRaw = JarvisStore.getChat(ctx).takeLast(10)
-
-        Thread {
-            try {
-                val contents = JSONArray()
-                var lastRole = ""
-                for (msg in historyRaw) {
-                    val role = if (msg.role == "user") "user" else "model"
-                    if (contents.length() == 0 && role != "user") continue
-                    if (role == lastRole) continue
-                    contents.put(
-                        JSONObject().put("role", role)
-                            .put("parts", JSONArray().put(JSONObject().put("text", msg.text)))
-                    )
-                    lastRole = role
-                }
-                if (lastRole == "user" && contents.length() > 0) {
-                    contents.remove(contents.length() - 1)
-                }
-                contents.put(
-                    JSONObject().put("role", "user")
-                        .put("parts", JSONArray().put(JSONObject().put("text", userQuery)))
-                )
-
-                val body = JSONObject().apply {
-                    put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", buildSystemPrompt(ctx)))))
-                    put("contents", contents)
-                    put("generationConfig", JSONObject().put("temperature", 0.65).put("maxOutputTokens", 320))
-                }
-
-                val replyRaw = postGemini(model, apiKey, body)
-                if (replyRaw == null) {
-                    cb.onReply("Gemini API yanıt veremedi. Ayarlardan anahtarınızı veya model adını kontrol edin.", userQuery, true)
-                    return@Thread
-                }
-                uiHandler.post {
-                    executeAiTags(ctx, replyRaw, cb)
-                    val clean = replyRaw.replace(Regex("""\[[A-Z]+:[^\]]+\]"""), "").trim()
-                        .ifEmpty { "Emriniz yerine getirildi, ${salutation(ctx)}." }
-                    cb.onReply(clean, userQuery, true)
-                }
-            } catch (e: Exception) {
-                cb.onReply("Bağlantı hatası: ${e.message ?: "bilinmeyen hata"}", userQuery, true)
-            }
-        }.start()
+        JarvisV3Router.handleAiFallback(ctx, userQuery, apiKey, cb)
     }
 
     fun askGeminiVision(ctx: Context, bitmap: Bitmap, prompt: String, cb: EngineCallback) {
