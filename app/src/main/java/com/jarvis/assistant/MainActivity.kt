@@ -156,6 +156,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         renderChatHistory()
                     }
                     event == "OPEN_CAMERA" -> openScanChooser()
+            event == "OPEN_PAIR_UI" -> PairingUi.show(this) { msg -> android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show() }
                     event.startsWith("POMODORO:") -> startPomodoro(event.removePrefix("POMODORO:").toIntOrNull() ?: 25)
                     event == "POMODORO_STOP" -> stopPomodoro()
                     event == "BARGE_IN" -> {
@@ -172,6 +173,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        RemoteToolBridge.wire()
+        JarvisActionExecutor.ensureWired()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         activeThemeIdx = JarvisStore.getInt(this, "theme_index", 0).coerceIn(0, themes.lastIndex)
         toneGen = try { ToneGenerator(AudioManager.STREAM_MUSIC, 45) } catch (_: Exception) { null }
@@ -193,6 +196,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         JarvisAgentServer.onSpeakHook = { msg -> uiHandler.post { addJarvisReply(msg, true) } }
         if (JarvisMesh.isLockedAgent(this)) JarvisAgentServer.start(this)
         JarvisEmbeddedEngine.startAsync(this) { msg ->
+            if (JarvisEmbeddedEngine.isHealthy()) JarvisLocalLLM.warmUpAsync(this)
             uiHandler.post { addJarvisReply(msg, false) }
         }
         uiHandler.postDelayed({
