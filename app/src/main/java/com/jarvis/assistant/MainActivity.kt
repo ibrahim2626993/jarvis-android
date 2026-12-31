@@ -71,7 +71,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     companion object {
         const val EXTRA_AUTO_LISTEN = "extra_auto_listen"
-        const val APP_VERSION_NAME = "4.0"
+        const val APP_VERSION_NAME = "4.1"
         const val GITHUB_RELEASES_API = "https://api.github.com/repos/ibrahim2626993/jarvis-android/releases/latest"
         private const val REQ_PERMS = 101
         private const val REQ_CAMERA = 201
@@ -195,6 +195,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         JarvisEmbeddedEngine.startAsync(this) { msg ->
             uiHandler.post { addJarvisReply(msg, false) }
         }
+        uiHandler.postDelayed({
+            JarvisV4UI.promptFirstLaunchModel(this@MainActivity) { msg ->
+                uiHandler.post { addJarvisReply(msg, true) }
+            }
+        }, 900L)
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -283,7 +288,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         titleText = TextView(this).apply {
-            text = "J.A.R.V.I.S. v4"
+            text = "J.A.R.V.I.S. v4.1"
             textSize = 18f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             letterSpacing = 0.14f
